@@ -84,6 +84,16 @@ const SEARCH_HIGHLIGHT_TYPE = "highlight";
 const HIGHLIGHT_CLASS = "epub-user-highlight";
 const SEARCH_HIGHLIGHT_CLASS = "epub-search-hit";
 const NOTE_ICON_CLASS = "epub-note-icon";
+
+/** 矩形（页面坐标或阅读区局部坐标） */
+type LocalRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
 /** 批注编辑期间的临时高亮 id（issue #17：标示正在批注的位置） */
 const PENDING_NOTE_ID = "ob-epub-pending-note";
 /** 标注覆盖图片时补画的整图覆盖块（位于正文 iframe 文档内） */
@@ -3494,19 +3504,14 @@ export class EpubReaderView extends FileView {
     });
   }
 
-  private placeNoteIconAtClientRect(annotation: Annotation, rect: DOMRect) {
+  private placeNoteIconAtClientRect(annotation: Annotation, rect: LocalRect) {
     if (!this.readerEl) return;
 
-    const readerRect = this.readerEl.getBoundingClientRect();
     const iconSize = clampNoteIconSize(this.settings.noteIconSize);
     const offsetX = clampNoteIconOffsetX(this.settings.noteIconOffsetX);
     const offsetY = clampNoteIconOffsetY(this.settings.noteIconOffsetY);
-    const left = rect.right - readerRect.left - iconSize + offsetX;
-    const top =
-      rect.top -
-      readerRect.top +
-      Math.max(0, (rect.height - iconSize) / 2) +
-      offsetY;
+    const left = rect.right - iconSize + offsetX;
+    const top = rect.top + Math.max(0, (rect.height - iconSize) / 2) + offsetY;
 
     const btn = document.createElement("button");
     btn.className = NOTE_ICON_CLASS;
@@ -3539,30 +3544,89 @@ export class EpubReaderView extends FileView {
     this.readerEl.appendChild(btn);
   }
 
-  private getHighlightClientRect(cfiRange: string): DOMRect | null {
+  /**
+   * 高亮元素位于章节 iframe 内，其 rect 是「iframe 局部坐标」；分页模式下
+   * iframe 宽度 = 页宽 × 页数、靠容器 scrollLeft 平移翻页，必须叠加 iframe
+   * 元素的页面偏移才能换算到父文档（页面）坐标。此前直接把 iframe 局部 rect
+   * 当页面坐标用，导致图标错位、并出现翻页后残留的“幽灵”图标（issue #18）。
+   */
+  private getHighlightPageRect(cfiRange: string): LocalRect | null {
     for (const view of this.getViewList()) {
       const hl = view.highlights?.[cfiRange];
       const el = hl?.element as Element | undefined;
       if (!el) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) return rect;
-    }
-
-    if (!this.readerEl) return null;
-    for (const el of this.readerEl.querySelectorAll(`[ref="${HIGHLIGHT_CLASS}"]`)) {
-      const mark = el as HTMLElement;
-      if (mark.dataset.epubcfi === cfiRange) {
-        const rect = mark.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) return rect;
+      if (rect.width > 0 || rect.height > 0) {
+        const win = (el.ownerDocument?.defaultView as Window | null) ?? null;
+        return this.toPageRect(rect, win);
       }
     }
     return null;
   }
 
-  private placeNoteIconAtRange(annotation: Annotation, range: Range) {
+  /** iframe 局部 rect → 父文档（页面）坐标 */
+  private toPageRect(rect: LocalRect, win: Window | null | undefined): LocalRect {
+    const frame = (win?.frameElement as HTMLElement | null)?.getBoundingClientRect();
+    const dx = frame?.left ?? 0;
+    const dy = frame?.top ?? 0;
+    return {
+      left: rect.left + dx,
+      top: rect.top + dy,
+      right: rect.right + dx,
+      bottom: rect.bottom + dy,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+
+  /** 页面坐标 rect → 阅读区（readerEl）局部坐标 */
+  private pageToReaderLocal(rect: LocalRect): LocalRect {
+    const area = this.readerEl?.getBoundingClientRect();
+    const dx = area?.left ?? 0;
+    const dy = area?.top ?? 0;
+    return {
+      left: rect.left - dx,
+      top: rect.top - dy,
+      right: rect.right - dx,
+      bottom: rect.bottom - dy,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+
+  /** 锚点是否落在当前阅读区可视范围内（过滤其它页/章节的残留锚点） */
+  private isRectVisibleInReader(rect: LocalRect): boolean {
+    const el = this.readerEl;
+    if (!el) return false;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    if (w <= 0 || h <= 0) return true;
+    const margin = 4;
+    return (
+      rect.right > -margin &&
+      rect.left < w + margin &&
+      rect.bottom > -margin &&
+      rect.top < h + margin
+    );
+  }
+
+  /** 取 range 最后一个可见 rect，转成页面坐标 */
+  private getRangePageRect(range: Range): LocalRect | null {
     const rects = range.getClientRects();
-    if (rects.length === 0) return;
-    this.placeNoteIconAtClientRect(annotation, rects[rects.length - 1]);
+    if (rects.length === 0) return null;
+    const win = (range.startContainer?.ownerDocument?.defaultView as Window | null) ?? null;
+    const r = rects[rects.length - 1];
+    return this.toPageRect(
+      {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      },
+      win
+    );
   }
 
   private resolveAnnotationRange(cfiRange: string): Range | null {
@@ -3590,13 +3654,17 @@ export class EpubReaderView extends FileView {
 
     for (const ann of this.cachedHighlights) {
       if (!ann.note) continue;
-      const hlRect = this.getHighlightClientRect(ann.cfiRange);
-      if (hlRect) {
-        this.placeNoteIconAtClientRect(ann, hlRect);
-        continue;
+      let pageRect = this.getHighlightPageRect(ann.cfiRange);
+      if (!pageRect) {
+        const range = this.resolveAnnotationRange(ann.cfiRange);
+        if (range) pageRect = this.getRangePageRect(range);
       }
-      const range = this.resolveAnnotationRange(ann.cfiRange);
-      if (range) this.placeNoteIconAtRange(ann, range);
+      if (!pageRect) continue;
+      const local = this.pageToReaderLocal(pageRect);
+      // 只画当前可视页的图标：其它页/章节的锚点换算后落在阅读区之外，直接跳过，
+      // 避免翻页后出现“残留”的幽灵图标（issue #18）。
+      if (!this.isRectVisibleInReader(local)) continue;
+      this.placeNoteIconAtClientRect(ann, local);
     }
   }
 
@@ -3985,7 +4053,7 @@ export class EpubReaderView extends FileView {
   private getSelectionAnchorPoint(): { x: number; y: number } | null {
     try {
       // 优先取临时高亮元素的位置（批注期间始终存在，且随窗口变化自动重排）
-      const hlRect = this.getHighlightClientRect(this.pendingNoteCfi);
+      const hlRect = this.getHighlightPageRect(this.pendingNoteCfi);
       if (hlRect) {
         return { x: hlRect.left + hlRect.width / 2, y: hlRect.top };
       }
