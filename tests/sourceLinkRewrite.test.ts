@@ -162,10 +162,12 @@ describe("rewriteGotoLinksToCurrentFormat", () => {
 
   it("forceRewrite recomposes even when format already matches", () => {
     const store = createStore("callout-title");
+    // 新规范格式（callout 块带 ann-chapter 注释）：不 force 时格式已匹配 → 幂等
     const chunk = [
       `> [!ob-epub|yellow] [[${EPUB_SOURCE}#cfi=/6/14!/4/2/1:0&end=/6/14!/4/2/1:42|${CHAPTER}]]`,
       "> 摘录正文第一行",
       "> 摘录正文第二行",
+      `<!-- ob-epub-ann-chapter: ${CHAPTER} -->`,
     ].join("\n");
     const withoutForce = store.rewriteGotoLinksToCurrentFormat(chunk, EPUB_SOURCE);
     expect(withoutForce).toBe(chunk);

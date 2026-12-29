@@ -28,6 +28,7 @@ import {
 import { isI18nInitialized, t } from "./i18n/i18n";
 import {
   Annotation,
+  AnnotationSegment,
   colorHex,
   getHighlightColors,
   HighlightColor,
@@ -42,6 +43,11 @@ const NOTE_TYPE_COMMENT_RE = /^<!--\s*ob-epub-note-type:\s*([a-z]+)\s*-->$/;
 const CFI_COMMENT_RE = /^<!--\s*ob-epub-cfi:\s*epubcfi\([\s\S]*?\)\s*-->$/;
 /** Persisted chapter for non-callout formats (avoids ##-context inheritance bugs). */
 const ANN_CHAPTER_COMMENT_RE = /^<!--\s*ob-epub-ann-chapter:\s*([\s\S]*?)\s*-->$/;
+/** 多段并入批注的段列表注释（URI 编码 JSON，段间以注释顺序为并入顺序）。
+ *  不锚定行尾/块尾：注释可出现在块中段（备注节之前）。 */
+const SEGMENTS_COMMENT_RE = /^<!--\s*ob-epub-segments:\s*([\s\S]*?)\s*-->$/;
+/** 行内定位（从整块文本中找段注释行，不要求块尾） */
+const SEGMENTS_LINE_RE = /^<!--\s*ob-epub-segments:\s*([\s\S]*?)\s*-->\s*$/;
 
 export const DEFAULT_EXCERPT_HIGHLIGHT_COLOR: HighlightColor = "yellow";
 
@@ -74,7 +80,7 @@ export interface ParseExcerptOptions {
 }
 
 const LAYOUT_LINE_RE =
-  /^<!--\s*ob-epub-chapter-|^- \[\[#|^##\s|^\s*$/;
+  /^<!--\s*ob-epub-chapter-|^<!--\s*ob-epub-segments:|^- \[\[#|^##\s|^\s*$/;
 
 export function highlightColorFromHex(
   hex: string,
@@ -141,6 +147,39 @@ function extractAnnChapterComment(text: string): string {
 function appendAnnChapterComment(parts: string[], ann: Annotation): void {
   const comment = buildAnnChapterComment(ann.chapter);
   if (comment) parts.push(comment);
+  const segmentsComment = buildSegmentsComment(ann.segments);
+  if (segmentsComment) parts.push(segmentsComment);
+}
+
+/** 段列表注释：URI 编码 JSON；quote 后再把 `--` 转义为 %2D%2D（HTML 注释禁止 `--`）。 */
+export function buildSegmentsComment(segments?: AnnotationSegment[]): string | null {
+  if (!segments || segments.length < 2) return null;
+  const raw = JSON.stringify(segments.map((s) => ({ c: s.cfiRange, t: s.text })));
+  const encoded = encodeURIComponent(raw).replace(/--/g, "%2D%2D");
+  return `<!-- ob-epub-segments: ${encoded} -->`;
+}
+
+/** 解析段列表注释；损坏或非法 JSON 返回 null（主字段兜底，块仍可读）。
+ *  从整块文本按行扫描（注释可出现在块中段，备注节之前）。 */
+export function parseSegmentsComment(text: string): AnnotationSegment[] | null {
+  const line = text.split("\n").find((l) => SEGMENTS_LINE_RE.test(l.trim()));
+  if (!line) return null;
+  const match = line.trim().match(SEGMENTS_LINE_RE);
+  if (!match) return null;
+  try {
+    const decoded = decodeURIComponent(match[1].replace(/%2D%2D/gi, "--"));
+    const raw = JSON.parse(decoded) as Array<{ c?: unknown; t?: unknown }>;
+    if (!Array.isArray(raw)) return null;
+    const segments: AnnotationSegment[] = [];
+    for (const entry of raw) {
+      if (typeof entry?.c !== "string" || typeof entry?.t !== "string") return null;
+      if (!entry.c) return null;
+      segments.push({ cfiRange: entry.c, text: entry.t });
+    }
+    return segments.length >= 2 ? segments : null;
+  } catch {
+    return null;
+  }
 }
 
 function appendNoteSection(parts: string[], ann: Annotation): void {
@@ -162,6 +201,9 @@ function buildCalloutBlock(
   const headerLine = `> [!${CALLOUT_PREFIX}|${ann.color}] ${headerContent}`;
   const textLines = ann.text.split("\n").map((l) => `> ${l}`).join("\n");
   const parts: string[] = [headerLine, textLines];
+  // chapter 注释 + 段列表注释（多段画线批注）：quote 后、note 节前。
+  // 此前漏调导致 callout 格式（默认）落库丢 segments → 只有主段高亮（回归修复）
+  appendAnnChapterComment(parts, ann);
   appendNoteSection(parts, ann);
   return parts.join("\n");
 }
@@ -284,6 +326,7 @@ function parseExcerptNote(lines: string[], startIndex: number, noteTypes: NoteTy
     }
     if (CFI_COMMENT_RE.test(lineTrim)) continue;
     if (ANN_CHAPTER_COMMENT_RE.test(lineTrim)) continue;
+    if (SEGMENTS_COMMENT_RE.test(lineTrim)) continue;
     noteLines.push(line);
   }
 
@@ -362,6 +405,7 @@ function parseCalloutChunk(trimmed: string, noteTypes: NoteTypeDef[]): Annotatio
       if (stripped.startsWith(`[!${CALLOUT_PREFIX}`)) continue;
       if (/^\^ann-/.test(stripped)) continue;
       if (legacyGotoMarkdownPattern().test(stripped)) continue;
+      if (SEGMENTS_COMMENT_RE.test(stripped.trim())) continue;
       textLines.push(stripped);
       quoteEndIndex = i + 1;
     }
@@ -517,6 +561,7 @@ function parsePlainTextChunk(
     const lineTrim = lines[i].trim();
     if (CFI_COMMENT_RE.test(lineTrim) || /^<!--\s*ob-epub-cfi:/.test(lineTrim)) continue;
     if (ANN_CHAPTER_COMMENT_RE.test(lineTrim)) continue;
+    if (SEGMENTS_COMMENT_RE.test(lineTrim)) continue;
     if (NOTE_TYPE_COMMENT_RE.test(lineTrim)) {
       noteStartIdx = i;
       break;
@@ -528,6 +573,7 @@ function parsePlainTextChunk(
     const lineTrim = lines[i].trim();
     if (CFI_COMMENT_RE.test(lineTrim) || /^<!--\s*ob-epub-cfi:/.test(lineTrim)) continue;
     if (ANN_CHAPTER_COMMENT_RE.test(lineTrim)) continue;
+    if (SEGMENTS_COMMENT_RE.test(lineTrim)) continue;
     textLines.push(lines[i]);
   }
   while (textLines.length > 0 && textLines[textLines.length - 1].trim() === "") {
@@ -580,6 +626,12 @@ export function parseExcerptChunk(
   const plain = parsePlainTextChunk(trimmed, noteTypes, defaultColor);
   const ann = callout ?? wikiAlias ?? colored ?? inline ?? plain;
   if (!ann) return null;
+
+  // 多段并入批注：段列表注释（单段批注无此注释，主字段即全部内容）
+  const segments = parseSegmentsComment(chunk);
+  if (segments) {
+    ann.segments = segments;
+  }
 
   const images = extractImageEmbedPaths(trimmed);
   if (images.length > 0) {

@@ -270,3 +270,45 @@ describe("modal dragging (issue #17 需求2)", () => {
     modal.close();
   });
 });
+
+describe("merged quote display (issue #18 方式二：菜单闭环画线，最后一次想法)", () => {
+  afterEach(() => {
+    clearAllNoteDrafts();
+  });
+
+  it("refreshQuote 多段拼接展示（并入后引文实时更新）", () => {
+    const modal = openModal();
+    const quote = (modal as unknown as { quoteEl: HTMLElement }).quoteEl;
+    expect(quote?.textContent).toContain("被划线的一段原文");
+
+    (modal as unknown as {
+      mergeTarget: { getSegments: () => Array<{ text: string }> } | null;
+    }).mergeTarget = {
+      getSegments: () => [{ text: "第一段" }, { text: "第二段" }],
+    };
+    (modal as unknown as { refreshQuote: () => void }).refreshQuote();
+    expect(quote?.textContent).toContain("第一段\n\n第二段");
+  });
+});
+
+describe("submit 时序回归（#18：onDismiss 先清会话态，提交闭包不得依赖）", () => {
+  it("保存时 close→onDismiss 先执行，onSubmit 后执行；宿主闭包不得读会话态", () => {
+    let dismissed = false;
+    const onDismiss = vi.fn(() => {
+      // 模拟宿主 onDismiss 清空会话态（真实 view 里 resetMergeSession）
+      dismissed = true;
+    });
+    const onSubmit = vi.fn(() => {
+      // 提交闭包执行时会话态已被 onDismiss 清空——闭包必须用局部快照
+      expect(dismissed).toBe(true);
+    });
+    const modal = new NoteInputModal(new App() as any, "原文", NOTE_TYPES, { onDismiss }, onSubmit);
+    modal.open();
+    const ta = textareaOf(modal);
+    ta.value = "想法内容";
+    // submit 的真实路径（mock 无真实按钮，走 Ctrl+Enter 等效入口）：
+    // submit → close → onClose → onDismiss → onSubmit
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});

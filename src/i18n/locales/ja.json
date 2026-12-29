@@ -43,7 +43,8 @@
     "readingModeCopied": "対象ノートは閲覧モードです。クリップボードにコピーしました",
     "copiedExcerpt": "抜粋をコピーしました",
     "exportDone": "抜粋のエクスポートを保存しました",
-    "largeFileMobile": "このEPUBは非常に大きいため、モバイルではメモリ制限により開けない場合があります。"
+    "largeFileMobile": "このEPUBは非常に大きいため、モバイルではメモリ制限により開けない場合があります。",
+    "mergeSegmentAdded": "グループに追加 — 全 {{count}} 段"
   },
   "bookshelf": {
     "title": "EPUB 本棚",
@@ -139,7 +140,11 @@
       "editThought": "考えを編集",
       "addThought": "考えを追加",
       "delete": "削除",
-      "viewEditThought": "{{type}} · 考えを表示/編集"
+      "viewEditThought": "{{type}} · 考えを表示/編集",
+      "continueDraw": "描画を続ける（{{count}} 段）",
+      "continueDrawNew": "描画を続ける",
+      "continueDrawTitle": "この選択範囲をグループに追加。考えか色で終了すると全段が一つの批注になります",
+      "annotateMerged": "考え（{{count}} 段を統合）"
     },
     "notes": {
       "countFiltered": "計 {{filtered}} 件",

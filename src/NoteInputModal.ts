@@ -73,6 +73,13 @@ export class NoteInputModal extends Modal {
       getAnchorPoint?: () => { x: number; y: number } | null;
       /** 真关闭（提交/取消）后回调 */
       onDismiss?: () => void;
+      /** 多段并入（#18 功能建议）：展示已并入的各段引文并接受追加 */
+      mergeTarget?: {
+        /** 已并入的各段文本（第 1 段 = 初始选区） */
+        getSegments: () => Array<{ text: string }>;
+        /** 追加一段后刷新原文引文展示 */
+        onSegmentAppended?: () => void;
+      };
     },
     onSubmit: (result: NoteResult) => void,
     titleText = t("modal.note.title")
@@ -87,8 +94,31 @@ export class NoteInputModal extends Modal {
     this.anchorPoint = initial.anchorPoint ?? null;
     this.getAnchorPoint = initial.getAnchorPoint ?? null;
     this.onDismiss = initial.onDismiss ?? null;
+    this.mergeTarget = initial.mergeTarget ?? null;
     this.onSubmit = onSubmit;
     this.titleText = titleText;
+  }
+
+  /** 多段并入（#18 功能建议）：展示已并入的各段引文并接受追加 */
+  private mergeTarget: {
+    getSegments: () => Array<{ text: string }>;
+    onSegmentAppended?: () => void;
+  } | null;
+  private quoteEl: HTMLElement | null = null;
+
+  /** 引文展示：多段时按并入顺序拼接（段间空行分隔），单段即初始选区 */
+  private joinedQuoteText(): string {
+    const segments = this.mergeTarget?.getSegments?.() ?? [];
+    const full =
+      segments.length > 1
+        ? segments.map((s) => s.text.trim()).filter(Boolean).join("\n\n")
+        : this.selectedText;
+    return full.length > 240 ? full.slice(0, 240) + "…" : full;
+  }
+
+  /** 追加一段后由宿主调用：刷新原文引文展示 */
+  refreshQuote() {
+    if (this.quoteEl) this.quoteEl.setText(this.joinedQuoteText());
   }
 
   /**
@@ -188,11 +218,8 @@ export class NoteInputModal extends Modal {
     contentEl.createEl("h3", { text: this.titleText });
 
     const quote = contentEl.createDiv({ cls: "epub-note-quote" });
-    quote.setText(
-      this.selectedText.length > 240
-        ? this.selectedText.slice(0, 240) + "…"
-        : this.selectedText
-    );
+    quote.setText(this.joinedQuoteText());
+    this.quoteEl = quote;
 
     // 草稿提示条：新建批注自动恢复；编辑批注保留原文，提供一键恢复
     if (draftAction === "recover" && draft) {

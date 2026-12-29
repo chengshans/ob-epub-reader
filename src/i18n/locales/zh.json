@@ -43,7 +43,8 @@
     "readingModeCopied": "目标笔记处于阅读模式，已复制到剪贴板",
     "copiedExcerpt": "已复制摘录",
     "exportDone": "摘录导出已保存",
-    "largeFileMobile": "EPUB 文件过大，移动端可能因内存限制而打开失败。"
+    "largeFileMobile": "EPUB 文件过大，移动端可能因内存限制而打开失败。",
+    "mergeSegmentAdded": "已加入分组 — 共 {{count}} 段"
   },
   "bookshelf": {
     "title": "EPUB 书架",
@@ -139,7 +140,11 @@
       "editThought": "编辑想法",
       "addThought": "添加想法",
       "delete": "删除",
-      "viewEditThought": "{{type}} · 查看/编辑想法"
+      "viewEditThought": "{{type}} · 查看/编辑想法",
+      "continueDraw": "继续画线（{{count}} 段）",
+      "continueDrawNew": "继续画线",
+      "continueDrawTitle": "把这段加入分组；点想法或色点结束，全部段归为一个批注",
+      "annotateMerged": "想法（合并 {{count}} 段）"
     },
     "notes": {
       "countFiltered": "共 {{filtered}} 条",

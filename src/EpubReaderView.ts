@@ -2256,6 +2256,8 @@ export class EpubReaderView extends FileView {
   }
 
   private turnPage(dir: "next" | "prev") {
+    // 翻页放弃未落库的多段画线会话（#18 方式二：会话仅在同一页菜单闭环内有效）
+    this.resetMergeSession();
     if (!this.rendition) return;
     this.cancelEdgeTapTurn();
     // 翻页前清理上一页的选中覆盖层与上下文菜单，避免跨章节残留蓝色高亮
@@ -2281,7 +2283,7 @@ export class EpubReaderView extends FileView {
     const isPgUp = e.code === "PageUp" || e.key === "PageUp" || e.keyCode === 33;
     const isPgDn = e.code === "PageDown" || e.key === "PageDown" || e.keyCode === 34;
     // 批注框/浮球存在时键盘翻页：先自动保存未提交批注，再正常处理
-    if ((isLeft || isRight || isPgUp || isPgDn) && this.pendingNoteCfi) {
+    if ((isLeft || isRight || isPgUp || isPgDn) && this.pendingNoteCfis.length > 0) {
       this.commitPendingNoteBeforePageTurn();
     }
     // Alt+← / Alt+→：在跳转历史中后退/前进（如脚注 → 原文 → 注文）
@@ -3116,7 +3118,9 @@ export class EpubReaderView extends FileView {
       dot.addEventListener("click", async () => {
         this.dismissContextMenu();
         if (annotationsOn) {
+          // 方式二菜单闭环：会话期间色点 = 整组画线落库（一个批注多段同色）
           await this.addUnderline(c.id);
+          this.resetMergeSession();
         } else {
           await this.copySelectionAsExcerpt(c.id);
         }
@@ -3126,7 +3130,25 @@ export class EpubReaderView extends FileView {
     if (annotationsOn) {
       menu.createDiv({ cls: "epub-ctx-divider" });
 
-      const noteBtn = menu.createEl("button", { cls: "epub-ctx-btn", text: `📝 ${t("reader.contextMenu.annotate")}` });
+      // 方式二菜单闭环（#18 功能建议）：「继续画线」把当前段累积进会话
+      // 并画默认色临时高亮；会话期间点 📝 / 色点时整组归为一个批注
+      const sessionCount = this.mergeSessionSegments.length;
+      const mergeLabel = sessionCount
+        ? t("reader.contextMenu.continueDraw", { count: sessionCount + 1 })
+        : t("reader.contextMenu.continueDrawNew");
+      const mergeBtn = menu.createEl("button", {
+        cls: "epub-ctx-btn",
+        text: `🧩 ${mergeLabel}`,
+      });
+      mergeBtn.title = t("reader.contextMenu.continueDrawTitle");
+      mergeBtn.addEventListener("click", () => {
+        this.addSelectionToMergeSession(this.selectedCfi, this.selectedText);
+      });
+
+      const noteLabel = sessionCount
+        ? t("reader.contextMenu.annotateMerged", { count: sessionCount + 1 })
+        : t("reader.contextMenu.annotate");
+      const noteBtn = menu.createEl("button", { cls: "epub-ctx-btn", text: `📝 ${noteLabel}` });
       noteBtn.title = t("reader.contextMenu.annotateTitle");
       noteBtn.addEventListener("click", () => {
         this.dismissContextMenu();
@@ -3610,6 +3632,11 @@ export class EpubReaderView extends FileView {
     // 编辑模式同样画 PENDING 临时高亮并传入实时锚点：浮球跟随划线位置
     // 依赖这两者，编辑路径此前漏传导致浮球不跟随划线（用户反馈）
     this.paintPendingNoteHighlight(ann.cfiRange);
+    // 多段画线（#18 方式二）：编辑已有批注时引文按全部段回显
+    this.resetMergeSession();
+    this.mergeSessionSegments = ann.segments?.length
+      ? ann.segments.map((s) => ({ ...s }))
+      : [{ cfiRange: ann.cfiRange, text: ann.text }];
     const modal = new NoteInputModal(
       this.app,
       ann.text,
@@ -3621,9 +3648,15 @@ export class EpubReaderView extends FileView {
         draftKey: ann.id,
         anchorPoint: this.getSelectionAnchorPoint(),
         getAnchorPoint: () => this.getSelectionAnchorPoint(),
+        // 多段画线（#18 方式二菜单闭环）：批注框引文展示整组段
+        mergeTarget: {
+          getSegments: () => this.activeMergeSegments(),
+          onSegmentAppended: () => this.activeNoteModal?.refreshQuote(),
+        },
         onDismiss: () => {
           if (this.activeNoteModal) this.activeNoteModal = null;
           this.clearPendingNoteHighlight();
+          this.resetMergeSession();
         },
       },
       async ({ note, color, noteType }) => {
@@ -3666,22 +3699,32 @@ export class EpubReaderView extends FileView {
 
   private drawLine(annotation: Annotation) {
     if (!this.rendition) return;
-    this.removeDrawnLine(annotation.cfiRange);
-    this.purgeViewHighlight(annotation.cfiRange);
+    // 多段画线批注（#18 功能建议）：逐段移除再逐段重画
+    // （epub.js 每段独立 hash，data.id 共享批注 id）
+    const cfiRanges = annotation.segments?.length
+      ? annotation.segments.map((s) => s.cfiRange)
+      : [annotation.cfiRange];
+    for (const cfi of cfiRanges) {
+      this.removeDrawnLine(cfi);
+      this.purgeViewHighlight(cfi);
+    }
     const hex = colorHex(annotation.color);
-    this.rendition.annotations.add(
-      ANNOTATION_TYPE,
-      annotation.cfiRange,
-      { id: annotation.id },
-      undefined,
-      HIGHLIGHT_CLASS,
-      {
-        fill: hex,
-        "fill-opacity": String(clampHighlightOpacity(this.settings.epubHighlightOpacity)),
-        // multiply/screen：高亮只染色，不盖住正文笔画
-        "mix-blend-mode": this.highlightBlendMode(),
-      }
-    );
+    for (const cfi of cfiRanges) {
+      this.rendition.annotations.add(
+        ANNOTATION_TYPE,
+        cfi,
+        { id: annotation.id },
+        undefined,
+        HIGHLIGHT_CLASS,
+        {
+          fill: hex,
+          "fill-opacity": String(clampHighlightOpacity(this.settings.epubHighlightOpacity)),
+          // multiply/screen：高亮只染色，不盖住正文笔画
+          "mix-blend-mode": this.highlightBlendMode(),
+        }
+      );
+    }
+    // 想法图标恒在第 1 段（主 cfiRange）
     if (!annotation.note) {
       this.removeNoteIcon(annotation.cfiRange);
     } else {
@@ -3892,23 +3935,36 @@ export class EpubReaderView extends FileView {
   private async addUnderline(color: HighlightColor) {
     if (!this.annotationsEnabled()) return;
     if (!this.file || !this.selectedCfi || !this.selectedText) return;
-    const existing = await this.annotationVaultStore.getByCfi(this.file.path, this.selectedCfi);
+    // 方式二菜单闭环：会话段（累积 + 当前划选）整组归为一个批注；
+    // 单段（无会话）时 collectMergeSegments 就是当前划选，行为不变。
+    // 落库后正式色画线覆盖临时高亮（clearPending 由调用方 resetMergeSession 触发）
+    const segments = this.collectMergeSegments();
+    const primary = segments[0];
+    const existing = await this.annotationVaultStore.getByCfi(this.file.path, primary.cfiRange);
     let annToCopy: Annotation | null = null;
     if (existing) {
-      await this.annotationVaultStore.update(this.file.path, existing.id, { color });
+      // 已有批注（单段主 CFI 命中）：会话段并入该批注后换色
+      const merged = segments.length > 1 ? segments : null;
+      await this.annotationVaultStore.update(this.file.path, existing.id, {
+        color,
+        ...(merged ? { segments: merged, text: merged.map((s) => s.text).join("\n\n") } : {}),
+      });
       annToCopy = { ...existing, color };
       await this.refreshHighlightsAfterMutation();
     } else {
       const images = await this.saveSelectionImagesToVault(this.selectedImages);
       const ann: Annotation = {
         id: `ann-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`,
-        cfiRange: this.selectedCfi,
-        text: this.selectedText,
+        cfiRange: primary.cfiRange,
+        text: segments.map((s) => s.text).join("\n\n"),
         color,
         images: images.length > 0 ? images : undefined,
-        chapter: this.resolveChapterForCfi(this.selectedCfi),
+        chapter: this.resolveChapterForCfi(primary.cfiRange),
         created: new Date().toISOString(),
       };
+      if (segments.length > 1) {
+        ann.segments = segments.map((s) => ({ ...s }));
+      }
       await this.annotationVaultStore.add(this.file.path, ann);
       annToCopy = ann;
       await this.refreshHighlightsAfterMutation();
@@ -3938,9 +3994,17 @@ export class EpubReaderView extends FileView {
     const text = this.selectedText;
     const chapter = this.resolveChapterForCfi(cfiRange);
     const capturedImages = [...this.selectedImages];
-    // 批注期间用默认高亮色画一条临时高亮，标示正在写批注的位置；
-    // 提交后会被正式颜色的画线覆盖，取消/放弃时移除
-    this.paintPendingNoteHighlight(cfiRange);
+    // 方式二菜单闭环：会话段快照必须在 reset 前取（累积段 + 当前划选）；
+    // 单段（无会话）时快照就是当前划选 → 长度 1 → 落库不带 segments。
+    // 快照捕获为局部变量：modal 保存时 close()→onClose→onDismiss 会先
+    // resetMergeSession 清空会话态，提交闭包必须用局部快照而非会话态
+    // （此前提交闭包读 mergeSessionSegments 已被 onDismiss 清空 →
+    // 只落主段=最后一段，前面的画线全丢——回归修复）
+    const mergeSnapshot = this.collectMergeSegments();
+    const mergedSegments = mergeSnapshot.length > 1 ? mergeSnapshot : null;
+    this.resetMergeSession();
+    this.mergeSessionSegments = mergeSnapshot;
+    this.paintPendingNoteHighlights(mergeSnapshot.map((s) => s.cfiRange));
 
     const modal = new NoteInputModal(
       this.app,
@@ -3951,9 +4015,15 @@ export class EpubReaderView extends FileView {
         draftKey: cfiRange,
         anchorPoint: this.getSelectionAnchorPoint(),
         getAnchorPoint: () => this.getSelectionAnchorPoint(),
+        // 多段画线（#18 方式二菜单闭环）：批注框引文展示整组段
+        mergeTarget: {
+          getSegments: () => this.activeMergeSegments(),
+          onSegmentAppended: () => this.activeNoteModal?.refreshQuote(),
+        },
         onDismiss: () => {
           if (this.activeNoteModal) this.activeNoteModal = null;
           this.clearPendingNoteHighlight();
+          this.resetMergeSession();
         },
       },
       async ({ note, color, noteType }) => {
@@ -3969,6 +4039,13 @@ export class EpubReaderView extends FileView {
           chapter,
           created: new Date().toISOString(),
         };
+        // 多段画线（#18 方式二菜单闭环）：并入的段随批注一起落库。
+        // 用局部快照 mergedSegments（会话态已被 onDismiss 清空）
+        if (mergedSegments) {
+          ann.segments = mergedSegments.map((s) => ({ ...s }));
+          ann.text = mergedSegments.map((s) => s.text).join("\n\n");
+        }
+        this.resetMergeSession();
         await this.annotationVaultStore.add(filePath, ann);
         await this.refreshHighlightsAfterMutation();
         this.clearSelection();
@@ -3981,11 +4058,16 @@ export class EpubReaderView extends FileView {
     this.clearSelection();
   }
 
+  /** 多段画线会话（#18 方式二菜单闭环）：会话态读累积段（批注框引文展示） */
+  private activeMergeSegments(): Array<{ cfiRange: string; text: string }> {
+    return this.mergeSessionSegments.map((s) => ({ ...s }));
+  }
+
   /** 选区在窗口中的位置，作为批注浮球的初始锚点；取不到时返回 null（吸附右缘） */
   private getSelectionAnchorPoint(): { x: number; y: number } | null {
     try {
       // 优先取临时高亮元素的位置（批注期间始终存在，且随窗口变化自动重排）
-      const hlRect = this.getHighlightClientRect(this.pendingNoteCfi);
+      const hlRect = this.getHighlightClientRect(this.pendingNoteCfis[0]);
       if (hlRect) {
         return { x: hlRect.left + hlRect.width / 2, y: hlRect.top };
       }
@@ -4018,11 +4100,64 @@ export class EpubReaderView extends FileView {
     modal?.submitIfPending();
   }
 
+  /** 批注/画线会话期间的临时高亮段（默认色，落库后换正式色） */
+  private pendingNoteCfis: string[] = [];
+  /**
+   * 多段画线会话（#18 功能建议，菜单闭环式）：点「继续画线」开始，
+   * 各段累积在 mergeSessionSegments；点想法/色点时整组归为一个批注落库。
+   * 会话期间菜单按钮显示「继续画线（N段）/想法（N段合并）」。
+   */
+  private mergeSessionSegments: Array<{ cfiRange: string; text: string }> = [];
+
+  /** 并入会话进行中（已有累积段） */
+  private isMergeSessionActive(): boolean {
+    return this.mergeSessionSegments.length > 0;
+  }
+
+  /**
+   * 「继续画线」：把当前划选段累积进会话并画默认色临时高亮
+   * （视觉确认已画段），无上限；段重复（同 CFI）时忽略。
+   * 会话由点想法 / 点色点落库结束，翻页放弃。
+   */
+  private addSelectionToMergeSession(cfiRange: string, text: string) {
+    this.dismissContextMenu();
+    if (!this.mergeSessionSegments.some((s) => s.cfiRange === cfiRange)) {
+      this.mergeSessionSegments.push({ cfiRange, text });
+      this.paintPendingNoteHighlight(cfiRange);
+      new Notice(
+        t("notice.mergeSegmentAdded", { count: this.mergeSessionSegments.length })
+      );
+    }
+    this.clearSelection();
+  }
+
+  /** 多段画线会话结束（落库或放弃）：清空会话状态与临时高亮 */
+  private resetMergeSession() {
+    this.mergeSessionSegments = [];
+    this.clearPendingNoteHighlight();
+  }
+
+  /**
+   * 会话各段 + 当前划选合并为段列表（落库前调用）：
+   * 无会话 = 单段（当前划选）；有会话 = 累积段 + 当前划选（若尚不在组内）。
+   */
+  private collectMergeSegments(): Array<{ cfiRange: string; text: string }> {
+    const segments = this.mergeSessionSegments.map((s) => ({ ...s }));
+    if (
+      this.selectedCfi &&
+      this.selectedText &&
+      !segments.some((s) => s.cfiRange === this.selectedCfi)
+    ) {
+      segments.push({ cfiRange: this.selectedCfi, text: this.selectedText });
+    }
+    return segments;
+  }
+
   /** 批注编辑期间在划线处画默认色临时高亮（标示正在批注的位置） */
   private paintPendingNoteHighlight(cfiRange: string) {
     if (!this.rendition) return;
-    this.clearPendingNoteHighlight();
-    this.pendingNoteCfi = cfiRange;
+    if (this.pendingNoteCfis.includes(cfiRange)) return;
+    this.pendingNoteCfis.push(cfiRange);
     try {
       this.rendition.annotations.add(
         ANNOTATION_TYPE,
@@ -4041,21 +4176,30 @@ export class EpubReaderView extends FileView {
     }
   }
 
-  /** 移除批注期间的临时高亮（提交后由正式画线覆盖，取消时直接移除） */
+  /** 批量给画线会话段画默认色临时高亮 */
+  private paintPendingNoteHighlights(cfiRanges: string[]) {
+    for (const cfi of cfiRanges) this.paintPendingNoteHighlight(cfi);
+  }
+
+  /** 移除全部临时高亮（落库后由正式画线覆盖，放弃时直接移除） */
   private clearPendingNoteHighlight() {
-    if (!this.pendingNoteCfi) return;
-    const cfi = this.pendingNoteCfi;
-    this.pendingNoteCfi = "";
+    if (this.pendingNoteCfis.length === 0) return;
+    const cfis = this.pendingNoteCfis;
+    this.pendingNoteCfis = [];
     if (!this.rendition) return;
-    try {
-      this.rendition.annotations.remove(cfi, ANNOTATION_TYPE);
-    } catch (e) {
-      /* ignore */
+    for (const cfi of cfis) {
+      try {
+        this.rendition.annotations.remove(cfi, ANNOTATION_TYPE);
+      } catch (e) {
+        /* ignore */
+      }
+      this.purgeViewHighlight(cfi);
+      // 该位置若已有正式标注（临时高亮与其同 CFI，会被一并移除），恢复其画线
+      const existing =
+        this.cachedHighlights.find((a) => a.cfiRange === cfi) ??
+        this.cachedHighlights.find((a) => a.segments?.some((s) => s.cfiRange === cfi));
+      if (existing) this.drawLine(existing);
     }
-    this.purgeViewHighlight(cfi);
-    // 该位置若已有正式标注（临时高亮与其同 CFI，会被一并移除），恢复其画线
-    const existing = this.cachedHighlights.find((a) => a.cfiRange === cfi);
-    if (existing) this.drawLine(existing);
   }
 
   private clearSelection() {
@@ -4214,6 +4358,12 @@ export class EpubReaderView extends FileView {
 
   private async removeAnnotation(id: string, cfiRange: string) {
     if (!this.file) return;
+    // 多段画线批注：清除全部段（主 cfiRange + 其余段）
+    const ann = this.cachedHighlights.find((a) => a.id === id);
+    for (const cfi of ann?.segments?.map((s) => s.cfiRange) ?? []) {
+      this.removeNoteIcon(cfi);
+      this.removeDrawnLine(cfi);
+    }
     this.removeNoteIcon(cfiRange);
     this.removeDrawnLine(cfiRange);
     this.cachedHighlights = this.cachedHighlights.filter((a) => a.id !== id);

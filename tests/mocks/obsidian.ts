@@ -32,13 +32,17 @@ export class Notice {
 
 export class Modal {
   app: App;
-  // 模拟真实 Obsidian 结构：modalEl 是卡片容器，contentEl 是其内容区
+  // 模拟真实 Obsidian 结构：containerEl.modal-container > .modal-bg + .modal（卡片）> contentEl
+  containerEl = document.createElement("div");
   modalEl = document.createElement("div");
   contentEl = document.createElement("div");
   constructor(app: App) {
     this.app = app;
+    // happy-dom 无 Obsidian 的 addClass/createDiv 扩展，走 classList/原生 API
+    this.containerEl.classList.add("modal-container");
+    this.containerEl.appendChild(this.modalEl);
     this.modalEl.appendChild(this.contentEl);
-    document.body.appendChild(this.modalEl);
+    document.body.appendChild(this.containerEl);
   }
   open() {
     (this as unknown as { onOpen?: () => void }).onOpen?.();

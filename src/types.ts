@@ -739,6 +739,14 @@ export function clampNoteIconOffsetY(value: number): number {
   return Math.min(NOTE_ICON_OFFSET_Y_MAX, Math.max(NOTE_ICON_OFFSET_Y_MIN, Math.round(value)));
 }
 
+/** 多段并入批注的段（#18 功能建议：非连续文本统一批注）。
+ *  段按并入顺序排列；`Annotation.cfiRange`/`text` 恒等于第 1 段
+ *  （保持主字段语义，旧数据与单段批注零迁移）。 */
+export interface AnnotationSegment {
+  cfiRange: string;
+  text: string;
+}
+
 export interface Annotation {
   id: string;
   cfiRange: string;
@@ -750,6 +758,8 @@ export interface Annotation {
   images?: string[];
   chapter: string;
   created: string;
+  /** 并入的各段（单段批注为 undefined；长度 ≥2 时摘录块持久化 ob-epub-segments 注释） */
+  segments?: AnnotationSegment[];
 }
 
 export interface EpubOpenBridge {

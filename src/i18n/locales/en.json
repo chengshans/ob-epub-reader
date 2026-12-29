@@ -43,7 +43,8 @@
     "readingModeCopied": "Target note is in reading mode; copied to clipboard",
     "copiedExcerpt": "Excerpt copied",
     "exportDone": "Excerpt export saved",
-    "largeFileMobile": "This EPUB is very large and may fail to open on mobile due to memory limits."
+    "largeFileMobile": "This EPUB is very large and may fail to open on mobile due to memory limits.",
+    "mergeSegmentAdded": "Segment added — {{count}} in group"
   },
   "bookshelf": {
     "title": "EPUB bookshelf",
@@ -139,7 +140,11 @@
       "editThought": "Edit thought",
       "addThought": "Add thought",
       "delete": "Delete",
-      "viewEditThought": "{{type}} · View/edit thought"
+      "viewEditThought": "{{type}} · View/edit thought",
+      "continueDraw": "Continue drawing ({{count}} segments)",
+      "continueDrawNew": "Continue drawing",
+      "continueDrawTitle": "Add this selection to the group; click thought or color to finish as one annotation",
+      "annotateMerged": "Thought (merge {{count}} segments)"
     },
     "notes": {
       "countFiltered": "{{filtered}} total",
