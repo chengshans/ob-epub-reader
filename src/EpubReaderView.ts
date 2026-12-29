@@ -3154,6 +3154,21 @@ export class EpubReaderView extends FileView {
         this.dismissContextMenu();
         this.openNoteModal();
       });
+
+      // 会话进行中提供「取消画线」：撤销未落库的画线会话，
+      // 清掉全部临时高亮，回到普通单段批注状态
+      if (sessionCount > 0) {
+        const cancelBtn = menu.createEl("button", {
+          cls: "epub-ctx-btn",
+          text: `✖ ${t("reader.contextMenu.cancelDraw", { count: sessionCount })}`,
+        });
+        cancelBtn.title = t("reader.contextMenu.cancelDrawTitle");
+        cancelBtn.addEventListener("click", () => {
+          this.dismissContextMenu();
+          this.resetMergeSession();
+          new Notice(t("notice.mergeSessionCancelled", { count: sessionCount }));
+        });
+      }
     }
 
     document.body.appendChild(menu);

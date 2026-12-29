@@ -44,7 +44,8 @@
     "copiedExcerpt": "抜粋をコピーしました",
     "exportDone": "抜粋のエクスポートを保存しました",
     "largeFileMobile": "このEPUBは非常に大きいため、モバイルではメモリ制限により開けない場合があります。",
-    "mergeSegmentAdded": "グループに追加 — 全 {{count}} 段"
+    "mergeSegmentAdded": "グループに追加 — 全 {{count}} 段",
+    "mergeSessionCancelled": "描画をキャンセル — {{count}} 段を破棄"
   },
   "bookshelf": {
     "title": "EPUB 本棚",
@@ -144,7 +145,9 @@
       "continueDraw": "描画を続ける（{{count}} 段）",
       "continueDrawNew": "描画を続ける",
       "continueDrawTitle": "この選択範囲をグループに追加。考えか色で終了すると全段が一つの批注になります",
-      "annotateMerged": "考え（{{count}} 段を統合）"
+      "annotateMerged": "考え（{{count}} 段を統合）",
+      "cancelDraw": "描画をキャンセル（{{count}} 段）",
+      "cancelDrawTitle": "未保存の描画段を破棄し、仮ハイライトを消します"
     },
     "notes": {
       "countFiltered": "計 {{filtered}} 件",
